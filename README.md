@@ -51,6 +51,21 @@ entry's `sources` already are. Any published dataset therefore seeds them:
 
 Seeding from the final upstream release produces 29,549 merge locks covering 177,593 sources.
 
+## Weekly SQLite release
+
+The `Weekly database release` GitHub Actions workflow runs every Monday at 06:00 UTC and can also
+be started manually. On its first run it seeds crawler state from the latest published
+`anime-offline-database` dataset; later runs restore and update that state from the previous
+successful run's workflow artifact. Each successful run attaches a date-versioned SQLite `.db` file
+to a GitHub Release in this repository. The state artifact is retained for 90 days.
+The workflow must succeed at least once within each 90-day retention window to keep that state
+available.
+
+The workflow requires the `ANIDB_CLIENT` and `ANIDB_CLIENTVER` repository Actions secrets, using
+the registered AniDB client details described above. The database has a `dataset_metadata` table
+and an `anime` table with a database-local row `id` and searchable `title`; `anime.data_json`
+preserves each complete dataset record as JSON.
+
 ## AniDB
 
 The `anidb` module can read entries either from anidb.net or from the AniDB HTTP API. The API is the
