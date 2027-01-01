@@ -20,9 +20,9 @@ jobs:
     timeout-minutes: 360
 
     env:
-      STATE_DIR: ${{ runner.temp }}/modb-state
-      DATA_DIR: ${{ runner.temp }}/modb-data
-      MODB_DOWNLOADS_DIR: ${{ runner.temp }}/modb-downloads
+      STATE_DIR: ${{ github.workspace }}/../modb-state
+      DATA_DIR: ${{ github.workspace }}/../modb-data
+      MODB_DOWNLOADS_DIR: ${{ github.workspace }}/../modb-downloads
       ANIDB_CLIENT: ${{ secrets.ANIDB_CLIENT }}
       ANIDB_CLIENTVER: ${{ secrets.ANIDB_CLIENTVER }}
 
@@ -108,7 +108,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: modb-weekly-state
-          path: ${{ runner.temp }}/modb-weekly-state.tar.gz
+          path: ${{ env.RUNNER_TEMP }}/modb-weekly-state.tar.gz
           if-no-files-found: error
           retention-days: 90
 
