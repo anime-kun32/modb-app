@@ -18,12 +18,14 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 360
+
     env:
       STATE_DIR: ${{ runner.temp }}/modb-state
       DATA_DIR: ${{ runner.temp }}/modb-data
       MODB_DOWNLOADS_DIR: ${{ runner.temp }}/modb-downloads
       ANIDB_CLIENT: ${{ secrets.ANIDB_CLIENT }}
       ANIDB_CLIENTVER: ${{ secrets.ANIDB_CLIENTVER }}
+
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -67,16 +69,20 @@ jobs:
         run: |
           previous_run="$(gh run list --workflow release-database.yml --branch main \
             --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+
           if [[ -n "$previous_run" ]]; then
             gh run download "$previous_run" --name modb-weekly-state --dir "$RUNNER_TEMP"
             tar -xzf "$RUNNER_TEMP/modb-weekly-state.tar.gz" -C "$STATE_DIR"
           else
             dataset="$RUNNER_TEMP/anime-offline-database.jsonl.zst"
+
             curl --fail --location --retry 3 \
               https://github.com/manami-project/anime-offline-database/releases/latest/download/anime-offline-database.jsonl.zst \
               --output "$dataset"
+
             ./gradlew --no-configuration-cache :lib:seedDownloadControlState \
               --args="$dataset $STATE_DIR"
+
             ./gradlew --no-configuration-cache :lib:seedMergeLocks \
               --args="$dataset $STATE_DIR"
           fi
@@ -89,12 +95,14 @@ jobs:
         run: |
           version="$(date -u +%G-W%V)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+
           python3 .github/scripts/jsonl_to_sqlite.py \
             "$DATA_DIR/anime-offline-database.jsonl" \
             "$GITHUB_WORKSPACE/anime-offline-database-$version.db"
 
       - name: Archive crawler state
-        run: tar -czf "$RUNNER_TEMP/modb-weekly-state.tar.gz" -C "$STATE_DIR" .
+        run: |
+          tar -czf "$RUNNER_TEMP/modb-weekly-state.tar.gz" -C "$STATE_DIR" .
 
       - name: Save crawler state for the next run
         uses: actions/upload-artifact@v4
