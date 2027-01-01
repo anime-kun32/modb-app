@@ -28,6 +28,7 @@ import io.github.manamiproject.modb.core.coverage.KoverIgnore
 import io.github.manamiproject.modb.core.extensions.EMPTY
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.awt.GraphicsEnvironment
 import javax.swing.JOptionPane.*
 import javax.swing.JPasswordField
 import javax.swing.SwingUtilities
@@ -37,7 +38,9 @@ import kotlin.system.exitProcess
 private val log = org.slf4j.LoggerFactory.getLogger("App")
 
 fun main() = runCoroutine {
-    LinuxNetworkController.instance.sudoPasswordValue = passwordPrompt()
+    if (!GraphicsEnvironment.isHeadless()) {
+        LinuxNetworkController.instance.sudoPasswordValue = passwordPrompt()
+    }
 
     val rawFileConversionService = DefaultRawFileConversionService.instance
     rawFileConversionService.start()
