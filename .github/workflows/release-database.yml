@@ -15,6 +15,7 @@ permissions:
 
 jobs:
   release:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 360
 
@@ -26,35 +27,53 @@ jobs:
       ANIDB_CLIENTVER: ${{ secrets.ANIDB_CLIENTVER }}
 
     steps:
-      - name: Checkout
+      - name: Check out repository
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
-      - name: Set up Java 25
+      - name: Set up Java
         uses: actions/setup-java@v5
         with:
           distribution: zulu
           java-version: "25"
 
-      - name: Prepare directories
+      - name: Create working directories
         shell: bash
         run: |
           mkdir -p "$STATE_DIR" "$DATA_DIR" "$MODB_DOWNLOADS_DIR"
 
-      - name: Configure AniDB
+      - name: Check AniDB credentials
         shell: bash
         run: |
-          if [[ -z "$ANIDB_CLIENT" || -z "$ANIDB_CLIENTVER" ]]; then
-            echo "::error::ANIDB_CLIENT and ANIDB_CLIENTVER secrets are required."
+          test -n "$ANIDB_CLIENT" || {
+            echo "Set the ANIDB_CLIENT Actions secret." >&2
             exit 1
-          fi
+          }
 
+          test -n "$ANIDB_CLIENTVER" || {
+            echo "Set the ANIDB_CLIENTVER Actions secret." >&2
+            exit 1
+          }
+
+      - name: Configure crawler
+        shell: bash
+        run: |
           cat > config.toml <<EOF
+          [modb.app]
+          downloadsDirectory = "$MODB_DOWNLOADS_DIR"
+          outputDirectory = "$DATA_DIR"
+          downloadControlStateDirectory = "$STATE_DIR"
+
+          [modb.app.network]
+          proxies = ["direct"]
+
           [modb.anidb]
           client = "$ANIDB_CLIENT"
           clientver = "$ANIDB_CLIENTVER"
           EOF
 
-      - name: Restore crawler state or seed merge locks
+      - name: Restore crawler state or seed from the published dataset
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -68,7 +87,7 @@ jobs:
             --jq '.[0].databaseId // empty')"
 
           if [[ -n "$previous_run" ]]; then
-            echo "Restoring state from successful run $previous_run"
+            echo "Restoring state from successful run: $previous_run"
 
             gh run download "$previous_run" \
               --name modb-weekly-state \
@@ -77,28 +96,39 @@ jobs:
             tar -xzf "$RUNNER_TEMP/modb-weekly-state.tar.gz" \
               -C "$STATE_DIR"
           else
-            echo "No previous successful run found. Seeding merge locks."
+            echo "No previous successful run found. Seeding crawler state."
 
             dataset="$RUNNER_TEMP/anime-offline-database.jsonl.zst"
 
             curl --fail --location --retry 3 \
-              https://github.com/Anime-Lists/anime-offline-database/releases/latest/download/anime-offline-database.jsonl.zst \
+              "https://github.com/cedya77/anime-offline-database/releases/download/latest/anime-offline-database.jsonl.zst" \
               --output "$dataset"
+
+            ./gradlew --no-configuration-cache \
+              :lib:seedDownloadControlState \
+              --args="$dataset $STATE_DIR"
 
             ./gradlew --no-configuration-cache \
               :lib:seedMergeLocks \
               --args="$dataset $STATE_DIR"
           fi
 
-      - name: Run tests and crawler
+      - name: Run crawlers and validate generated dataset
         shell: bash
         run: |
           ./gradlew --no-configuration-cache test :app:run
 
-      - name: Convert dataset to SQLite
+      - id: sqlite
+        name: Convert dataset to SQLite
         shell: bash
         run: |
-          ./gradlew --no-configuration-cache :app:convertToSqlite
+          version="$(date -u +%G-W%V)"
+
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+          python3 .github/scripts/jsonl_to_sqlite.py \
+            "$DATA_DIR/anime-offline-database.jsonl" \
+            "$GITHUB_WORKSPACE/anime-offline-database-$version.db"
 
       - name: Archive crawler state
         shell: bash
@@ -106,19 +136,25 @@ jobs:
           tar -czf "$RUNNER_TEMP/modb-weekly-state.tar.gz" \
             -C "$STATE_DIR" .
 
-      - name: Upload crawler state
+      - name: Save crawler state for the next run
         uses: actions/upload-artifact@v4
         with:
           name: modb-weekly-state
           path: ${{ runner.temp }}/modb-weekly-state.tar.gz
-          retention-days: 90
           if-no-files-found: error
+          retention-days: 90
 
-      - name: Publish database release
+      - name: Publish SQLite release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: weekly-${{ github.run_number }}
-          name: Weekly database ${{ github.run_number }}
-          files: |
-            ${{ env.DATA_DIR }}/*
-          fail_on_unmatched_files: true
+          name: Data ${{ steps.sqlite.outputs.version }}
+          tag_name: data-${{ steps.sqlite.outputs.version }}
+          make_latest: false
+          generate_release_notes: false
+          body: |
+            Weekly SQLite export of the anime dataset generated by this repository's crawler pipeline.
+            The database contains the source dataset metadata and all anime records.
+            The dataset is published under the Open Database License (ODbL).
+          files: anime-offline-database-${{ steps.sqlite.outputs.version }}.db
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
